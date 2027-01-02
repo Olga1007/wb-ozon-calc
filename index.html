@@ -221,17 +221,29 @@ input[type=range]::-moz-range-thumb{
 
 /* ---------- Saved list ---------- */
 .saved-item{
-  display:flex;align-items:center;gap:10px;
+  display:flex;align-items:stretch;gap:8px;
   background:#0e1729;border:1px solid var(--line);border-radius:12px;
-  padding:10px 12px;margin-bottom:8px;
+  margin-bottom:8px;overflow:hidden;
 }
+.saved-item .load-area{
+  flex:1;min-width:0;display:flex;align-items:center;gap:10px;
+  padding:10px 12px;cursor:pointer;transition:.16s;
+  background:transparent;border:0;color:inherit;text-align:left;
+  font-family:inherit;
+}
+.saved-item .load-area:active{background:rgba(124,92,255,.12)}
+.saved-item .load-area:hover{background:rgba(124,92,255,.06)}
 .saved-item .info{flex:1;min-width:0}
 .saved-item .nm{font-size:13px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .saved-item .sub{font-size:11px;color:var(--muted);margin-top:2px}
-.saved-item .prof{font-size:14px;font-weight:900;font-variant-numeric:tabular-nums}
+.saved-item .hint{font-size:10px;color:var(--accent2);margin-top:3px;font-weight:700}
+.saved-item .prof{font-size:14px;font-weight:900;font-variant-numeric:tabular-nums;white-space:nowrap}
 .saved-item .del{
-  background:transparent;border:0;color:var(--muted);font-size:18px;cursor:pointer;padding:4px 6px;
+  background:transparent;border:0;border-left:1px solid var(--line);
+  color:var(--muted);font-size:17px;cursor:pointer;padding:0 12px;
+  flex-shrink:0;transition:.16s;
 }
+.saved-item .del:hover{color:#ff8a8a;background:rgba(239,68,68,.08)}
 
 /* ---------- Modal ---------- */
 .modal-back{
@@ -630,7 +642,6 @@ function applyProUI(){
   document.querySelectorAll('.locked').forEach(c => c.classList.toggle('unlocked', state.pro));
   $('tabOZ').querySelector('.lock').textContent = state.pro ? '' : '🔒';
 
-  // снимаем замки со звёзд в генераторе отзывов
   document.querySelectorAll('#starsRow .star-btn').forEach(b => {
     const lk = b.querySelector('.lk');
     if (lk) lk.style.display = state.pro ? 'none' : '';
@@ -811,7 +822,7 @@ $('revBtn').addEventListener('click', () => {
 });
 
 /* =========================================================
-   СОХРАНЕНИЕ ТОВАРОВ
+   СОХРАНЕНИЕ ТОВАРОВ — ИСПРАВЛЕНО
 ========================================================= */
 function getSaved(){
   try{ return JSON.parse(localStorage.getItem('wb_saved') || '[]'); }
@@ -820,6 +831,38 @@ function getSaved(){
 function setSaved(arr){
   localStorage.setItem('wb_saved', JSON.stringify(arr));
 }
+
+/* Считываем АКТУАЛЬНЫЕ значения прямо из всех полей в момент нажатия */
+function readCurrentFields(){
+  // числовые поля напрямую из DOM (на случай, если пользователь ещё не отпустил ползунок)
+  const num = id => {
+    const el = $(id);
+    const v = parseFloat(String(el.value).replace(',','.'));
+    return isNaN(v) ? 0 : v;
+  };
+
+  // активный таб налога
+  let tax = state.tax;
+  const activeTaxBtn = document.querySelector('#taxSeg button.active');
+  if (activeTaxBtn) tax = +activeTaxBtn.dataset.tax;
+
+  // активная площадка по кнопке (на случай если state не успел обновиться)
+  const platform = $('tabOZ').classList.contains('active') ? 'oz' : 'wb';
+
+  return {
+    platform,
+    cost: num('cost'),
+    price: num('price'),
+    spp: num('spp'),
+    comm: num('comm'),
+    logi: num('logi'),
+    drr: num('drr'),
+    tax,
+    buyout: num('buyout'),
+    backLogi: num('backLogi')
+  };
+}
+
 function renderSaved(){
   const list = getSaved();
   const box = $('savedList');
@@ -829,40 +872,131 @@ function renderSaved(){
   }
   box.innerHTML = list.map((it, i) => `
     <div class="saved-item">
-      <div class="info">
-        <div class="nm">${escapeHtml(it.name)}</div>
-        <div class="sub">${it.platform === 'wb' ? 'WB' : 'Ozon'} · цена ${fmtMoney(it.price)} · маржа ${it.margin.toFixed(1)}%</div>
-      </div>
-      <div class="prof" style="color:${it.profit >= 0 ? '#7dffb0' : '#ff8a8a'}">${fmtMoney(it.profit)}</div>
-      <button class="del" data-i="${i}" title="Удалить">✕</button>
+      <button class="load-area" data-load="${i}" type="button" title="Загрузить в калькулятор">
+        <div class="info">
+          <div class="nm">${escapeHtml(it.name)}</div>
+          <div class="sub">${it.platform === 'wb' ? 'WB' : 'Ozon'} · цена ${fmtMoney(it.price)} · маржа ${(it.margin ?? 0).toFixed(1)}%</div>
+          <div class="hint">👆 Нажмите, чтобы загрузить в калькулятор</div>
+        </div>
+        <div class="prof" style="color:${(it.profit ?? 0) >= 0 ? '#7dffb0' : '#ff8a8a'}">${fmtMoney(it.profit ?? 0)}</div>
+      </button>
+      <button class="del" data-del="${i}" type="button" title="Удалить">🗑</button>
     </div>
   `).join('');
-  box.querySelectorAll('.del').forEach(b => {
-    b.addEventListener('click', () => {
+
+  // Обработчики: загрузка и удаление — раздельно
+  box.querySelectorAll('[data-load]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const idx = +btn.dataset.load;
+      loadSavedItem(idx);
+    });
+  });
+  box.querySelectorAll('[data-del]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const idx = +btn.dataset.del;
       const arr = getSaved();
-      arr.splice(+b.dataset.i, 1);
+      arr.splice(idx, 1);
       setSaved(arr);
       renderSaved();
+      showToast('Товар удалён');
     });
   });
 }
+
+function loadSavedItem(idx){
+  const arr = getSaved();
+  const it = arr[idx];
+  if (!it) return;
+
+  // 1) Площадка
+  if (it.platform === 'oz' && state.pro){
+    state.platform = 'oz';
+    $('tabOZ').classList.add('active');
+    $('tabWB').classList.remove('active');
+  } else {
+    state.platform = 'wb';
+    $('tabWB').classList.add('active');
+    $('tabOZ').classList.remove('active');
+  }
+
+  // 2) Налог
+  if (it.tax){
+    state.tax = it.tax;
+    document.querySelectorAll('#taxSeg button').forEach(b => {
+      b.classList.toggle('active', +b.dataset.tax === it.tax);
+    });
+  }
+
+  // 3) Числовые поля — ставим и в input, и в range, и в state
+  const setField = (key, numId, rangeId) => {
+    if (it[key] === undefined || it[key] === null) return;
+    const v = +it[key];
+    state.fields[key] = v;
+    const n = $(numId); if (n) n.value = v;
+    const r = $(rangeId);
+    if (r){
+      r.value = v;
+      updateRangeFill(r);
+    }
+  };
+  setField('cost',     'cost',     'costR');
+  setField('price',    'price',    'priceR');
+  setField('spp',      'spp',      'sppR');
+  setField('comm',     'comm',     'commR');
+  setField('logi',     'logi',     'logiR');
+  setField('drr',      'drr',      'drrR');
+  setField('buyout',   'buyout',   'buyoutR');
+  setField('backLogi', 'backLogi', 'backLogiR');
+
+  // 4) Пересчёт
+  recalc();
+
+  // 5) Плавно наверх
+  window.scrollTo({top:0, behavior:'smooth'});
+  showToast('Товар загружен в калькулятор');
+}
+
 function escapeHtml(s){
   return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
 $('saveBtn').addEventListener('click', () => {
   if (!state.pro){ openModal(); return; }
-  const f = state.fields;
-  const res = calcForPrice(f.price);
+
+  // Считываем актуальные значения полей В МОМЕНТ нажатия
+  const cur = readCurrentFields();
+
+  // Считаем прибыль и маржу именно по этим значениям
+  const prevFields = Object.assign({}, state.fields);
+  const prevTax = state.tax;
+  Object.assign(state.fields, cur);
+  state.tax = cur.tax;
+  const res = calcForPrice(cur.price);
+  // возвращаем state обратно (чтобы не ломать текущее состояние)
+  state.fields = prevFields;
+  state.tax = prevTax;
+
   const name = prompt('Название товара:', 'Товар ' + (getSaved().length + 1));
   if (name === null) return;
+
   const arr = getSaved();
   arr.push({
     name: name.trim() || 'Без названия',
-    platform: state.platform,
-    price: f.price,
+    platform: cur.platform,
+    cost: cur.cost,
+    price: cur.price,
+    spp: cur.spp,
+    comm: cur.comm,
+    logi: cur.logi,
+    drr: cur.drr,
+    tax: cur.tax,
+    buyout: cur.buyout,
+    backLogi: cur.backLogi,
     profit: res.profit,
-    margin: res.margin
+    margin: res.margin,
+    roi: res.roi
   });
   setSaved(arr);
   renderSaved();
@@ -872,51 +1006,25 @@ $('saveBtn').addEventListener('click', () => {
 /* =========================================================
    ГЕНЕРАТОР ОТВЕТОВ НА ОТЗЫВЫ
 ========================================================= */
-
-/* Большая база заготовок: приветствия, середина, концовки.
-   Каждая заготовка — естественная, живая, без канцелярита. */
-
 const REPLY_DB = {
-
-  /* ---------- ПРИВЕТСТВИЯ ---------- */
   greeting: {
     withName: [
-      'Здравствуйте, {name}!',
-      'Добрый день, {name}!',
-      'Привет, {name}!',
-      '{name}, здравствуйте!',
-      'Добрый вечер, {name}!',
-      'Здравствуйте, {name}, спасибо за отзыв!',
-      '{name}, добрый день!',
-      'Приветствую, {name}!',
-      'Здравствуйте, {name}! Очень приятно, что нашли время написать.',
-      'Добрый день, {name}! Рады вашему отзыву.',
-      '{name}, здравствуйте! Спасибо, что поделились впечатлением.',
-      'Здравствуйте, {name}! Спасибо за обратную связь.',
-      'Привет, {name}! Спасибо, что заглянули.',
-      '{name}, доброго дня! Благодарим за отзыв.',
-      'Здравствуйте, {name}! Очень ценим, что написали.'
+      'Здравствуйте, {name}!','Добрый день, {name}!','Привет, {name}!','{name}, здравствуйте!',
+      'Добрый вечер, {name}!','Здравствуйте, {name}, спасибо за отзыв!','{name}, добрый день!',
+      'Приветствую, {name}!','Здравствуйте, {name}! Очень приятно, что нашли время написать.',
+      'Добрый день, {name}! Рады вашему отзыву.','{name}, здравствуйте! Спасибо, что поделились впечатлением.',
+      'Здравствуйте, {name}! Спасибо за обратную связь.','Привет, {name}! Спасибо, что заглянули.',
+      '{name}, доброго дня! Благодарим за отзыв.','Здравствуйте, {name}! Очень ценим, что написали.'
     ],
     noName: [
-      'Здравствуйте!',
-      'Добрый день!',
-      'Привет!',
-      'Добрый вечер!',
-      'Здравствуйте, спасибо за отзыв!',
-      'Добрый день! Благодарим за обратную связь.',
-      'Приветствую!',
-      'Здравствуйте! Очень приятно, что нашли время написать.',
-      'Добрый день! Рады вашему отзыву.',
-      'Здравствуйте! Спасибо, что поделились впечатлением.',
-      'Привет! Спасибо, что заглянули.',
-      'Доброго дня! Благодарим за отзыв.',
-      'Здравствуйте! Очень ценим, что написали.',
-      'Добрый день! Спасибо за ваши слова.',
+      'Здравствуйте!','Добрый день!','Привет!','Добрый вечер!','Здравствуйте, спасибо за отзыв!',
+      'Добрый день! Благодарим за обратную связь.','Приветствую!','Здравствуйте! Очень приятно, что нашли время написать.',
+      'Добрый день! Рады вашему отзыву.','Здравствуйте! Спасибо, что поделились впечатлением.',
+      'Привет! Спасибо, что заглянули.','Доброго дня! Благодарим за отзыв.',
+      'Здравствуйте! Очень ценим, что написали.','Добрый день! Спасибо за ваши слова.',
       'Здравствуйте! Рады, что вы с нами.'
     ]
   },
-
-  /* ---------- СЕРЕДИНА: 5 ЗВЁЗД ---------- */
   middle: {
     '5': [
       'Очень рады, что {product} вам понравился! Приятно, когда вещь приносит удовольствие с первого дня.',
@@ -985,42 +1093,23 @@ const REPLY_DB = {
       'Благодарим, что поделились! Жаль, что {product} вас разочаровал. Мы обязательно учтём.'
     ]
   },
-
-  /* ---------- КОНЦОВКИ ---------- */
   ending: {
     '5': [
-      'Будем рады видеть вас снова!',
-      'Ждём вас снова в гостях!',
-      'Возвращайтесь — мы всегда рады!',
-      'Спасибо, что выбрали нас! Будем рады новым встречам.',
-      'Приходите ещё — у нас много интересного!',
-      'До новых покупок!',
-      'Будем счастливы видеть вас снова!',
-      'Ждём вас за новыми покупками!',
-      'Спасибо за доверие! Возвращайтесь.',
-      'Рады были помочь! Заходите ещё.',
-      'До скорой встречи на маркетплейсе!',
-      'Будем рады, если заглянете снова.',
-      'Спасибо! Ждём вас снова.',
-      'Возвращайтесь — будем рады!',
-      'До новых встреч! Спасибо, что вы с нами.'
+      'Будем рады видеть вас снова!','Ждём вас снова в гостях!','Возвращайтесь — мы всегда рады!',
+      'Спасибо, что выбрали нас! Будем рады новым встречам.','Приходите ещё — у нас много интересного!',
+      'До новых покупок!','Будем счастливы видеть вас снова!','Ждём вас за новыми покупками!',
+      'Спасибо за доверие! Возвращайтесь.','Рады были помочь! Заходите ещё.',
+      'До скорой встречи на маркетплейсе!','Будем рады, если заглянете снова.',
+      'Спасибо! Ждём вас снова.','Возвращайтесь — будем рады!','До новых встреч! Спасибо, что вы с нами.'
     ],
     '4': [
-      'Будем рады видеть вас снова!',
-      'Спасибо за доверие! Возвращайтесь.',
-      'Ждём вас снова — и постараемся порадовать ещё больше!',
-      'До новых покупок! Будем рады, если заглянете.',
-      'Спасибо, что выбрали нас! Возвращайтесь.',
-      'Будем счастливы видеть вас снова!',
-      'Приходите ещё — мы учли ваши замечания.',
-      'Ждём вас за новыми покупками!',
-      'Спасибо за отзыв! Будем рады новым встречам.',
-      'До скорой встречи! Возвращайтесь.',
-      'Рады были помочь! Заходите ещё.',
-      'Будем рады, если дадите нам ещё шанс порадовать вас.',
-      'Спасибо! Ждём вас снова.',
-      'Возвращайтесь — будем рады!',
-      'До новых встреч! Спасибо, что вы с нами.'
+      'Будем рады видеть вас снова!','Спасибо за доверие! Возвращайтесь.',
+      'Ждём вас снова — и постараемся порадовать ещё больше!','До новых покупок! Будем рады, если заглянете.',
+      'Спасибо, что выбрали нас! Возвращайтесь.','Будем счастливы видеть вас снова!',
+      'Приходите ещё — мы учли ваши замечания.','Ждём вас за новыми покупками!',
+      'Спасибо за отзыв! Будем рады новым встречам.','До скорой встречи! Возвращайтесь.',
+      'Рады были помочь! Заходите ещё.','Будем рады, если дадите нам ещё шанс порадовать вас.',
+      'Спасибо! Ждём вас снова.','Возвращайтесь — будем рады!','До новых встреч! Спасибо, что вы с нами.'
     ],
     'neg': [
       'Мы на связи — если что-то пойдёт не так, обязательно поможем.',
@@ -1042,19 +1131,11 @@ const REPLY_DB = {
   }
 };
 
-/* ---------- ВЫБОР СЛУЧАЙНОГО ЭЛЕМЕНТА ---------- */
-function pick(arr){
-  return arr[Math.floor(Math.random() * arr.length)];
-}
-
-/* ---------- ПОДСТАНОВКА ПЕРЕМЕННЫХ ---------- */
+function pick(arr){ return arr[Math.floor(Math.random() * arr.length)]; }
 function fillTemplate(tpl, vars){
-  return tpl
-    .replace(/\{name\}/g, vars.name)
-    .replace(/\{product\}/g, vars.product);
+  return tpl.replace(/\{name\}/g, vars.name).replace(/\{product\}/g, vars.product);
 }
 
-/* ---------- ГЕНЕРАЦИЯ ОТВЕТА ---------- */
 function generateReply(){
   const stars = state.reply.stars;
   const tone = state.reply.tone;
@@ -1062,41 +1143,16 @@ function generateReply(){
   const productRaw = $('productName').value.trim();
   const product = productRaw || 'товар';
 
-  // Приветствие
-  let greetPool;
-  if (buyer){
-    greetPool = REPLY_DB.greeting.withName;
-  } else {
-    greetPool = REPLY_DB.greeting.noName;
-  }
-  let greeting = pick(greetPool);
-  greeting = fillTemplate(greeting, {name: buyer || 'покупатель', product});
+  let greetPool = buyer ? REPLY_DB.greeting.withName : REPLY_DB.greeting.noName;
+  let greeting = fillTemplate(pick(greetPool), {name: buyer || 'покупатель', product});
+  let middle = fillTemplate(pick(REPLY_DB.middle[stars] || REPLY_DB.middle['5']), {name: buyer || 'покупатель', product});
+  let ending = fillTemplate(pick(REPLY_DB.ending[stars] || REPLY_DB.ending['5']), {name: buyer || 'покупатель', product});
 
-  // Середина
-  const middlePool = REPLY_DB.middle[stars] || REPLY_DB.middle['5'];
-  let middle = pick(middlePool);
-  middle = fillTemplate(middle, {name: buyer || 'покупатель', product});
+  let suffix = '';
+  if (tone === 'business'){ greeting = greeting.replace(/^Привет!?/, 'Добрый день!'); }
+  else if (tone === 'warm'){ suffix = ' Спасибо, что вы с нами!'; }
 
-  // Концовка
-  const endingPool = REPLY_DB.ending[stars] || REPLY_DB.ending['5'];
-  let ending = pick(endingPool);
-  ending = fillTemplate(ending, {name: buyer || 'покупатель', product});
-
-  // Тональность — добавляем лёгкие маркеры
-  let prefix = '', suffix = '';
-  if (tone === 'friendly'){
-    prefix = '';
-    suffix = '';
-  } else if (tone === 'business'){
-    greeting = greeting.replace(/^Привет!?/, 'Добрый день!');
-    prefix = '';
-    suffix = '';
-  } else if (tone === 'warm'){
-    prefix = '';
-    suffix = ' Спасибо, что вы с нами!';
-  }
-
-  let text = `${prefix}${greeting}\n\n${middle}\n\n${ending}${suffix}`;
+  let text = `${greeting}\n\n${middle}\n\n${ending}${suffix}`;
   text = text.replace(/\s+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 
   state.reply.lastText = text;
@@ -1105,15 +1161,11 @@ function generateReply(){
   box.textContent = text;
 }
 
-/* ---------- ОБРАБОТЧИКИ ГЕНЕРАТОРА ---------- */
 $('starsRow').addEventListener('click', e => {
   const b = e.target.closest('.star-btn');
   if (!b) return;
   const val = b.dataset.stars;
-  if (val !== '5' && !state.pro){
-    openModal();
-    return;
-  }
+  if (val !== '5' && !state.pro){ openModal(); return; }
   document.querySelectorAll('#starsRow .star-btn').forEach(x => x.classList.remove('active'));
   b.classList.add('active');
   state.reply.stars = val;
@@ -1127,34 +1179,20 @@ $('toneRow').addEventListener('click', e => {
   state.reply.tone = b.dataset.tone;
 });
 
-$('genBtn').addEventListener('click', () => {
-  generateReply();
-  showToast('Ответ готов');
-});
+$('genBtn').addEventListener('click', () => { generateReply(); showToast('Ответ готов'); });
 
 $('copyBtn').addEventListener('click', async () => {
   const text = state.reply.lastText;
-  if (!text){
-    showToast('Сначала сгенерируйте ответ');
-    return;
-  }
+  if (!text){ showToast('Сначала сгенерируйте ответ'); return; }
   try{
     await navigator.clipboard.writeText(text);
     showToast('Скопировано!');
   }catch(e){
-    // fallback
     const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    try{
-      document.execCommand('copy');
-      showToast('Скопировано!');
-    }catch(err){
-      showToast('Не удалось скопировать');
-    }
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try{ document.execCommand('copy'); showToast('Скопировано!'); }
+    catch(err){ showToast('Не удалось скопировать'); }
     document.body.removeChild(ta);
   }
 });
@@ -1168,17 +1206,11 @@ function openModal(){
   $('codeInput').value = '';
   setTimeout(() => $('codeInput').focus(), 150);
 }
-function closeModal(){
-  $('modalBack').classList.remove('show');
-}
+function closeModal(){ $('modalBack').classList.remove('show'); }
 $('modalClose').addEventListener('click', closeModal);
-$('modalBack').addEventListener('click', e => {
-  if (e.target === $('modalBack')) closeModal();
-});
+$('modalBack').addEventListener('click', e => { if (e.target === $('modalBack')) closeModal(); });
 
-document.querySelectorAll('[data-lock]').forEach(el => {
-  el.addEventListener('click', openModal);
-});
+document.querySelectorAll('[data-lock]').forEach(el => el.addEventListener('click', openModal));
 
 $('activateBtn').addEventListener('click', () => {
   const code = $('codeInput').value;
@@ -1194,10 +1226,7 @@ $('activateBtn').addEventListener('click', () => {
   $('codeErr').textContent = r.msg;
   $('codeErr').classList.add('ok');
   setTimeout(() => {
-    closeModal();
-    recalc();
-    renderSaved();
-    showToast('PRO активен ✓');
+    closeModal(); recalc(); renderSaved(); showToast('PRO активен ✓');
   }, 700);
 });
 
